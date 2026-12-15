@@ -1398,22 +1398,16 @@ with testing_tab_wellness:
         unsafe_allow_html=True,
     )
     
-    # Helpers for the Wellness Score
+    # Helpers for the Wellness Score (Season-Best Baseline)
     def calc_wellness_for_date(ath_cmj_df, target_date_str):
         df_s = ath_cmj_df.sort_values("Date").copy()
 
         target_df = df_s[df_s["Date_Str"] == target_date_str]
-        if target_df.empty: return 0
+        if target_df.empty:
+            return 0
 
         target_row = target_df.iloc[-1]
         cols = df_s.columns
-
-        all_indices = list(df_s.index)
-        if target_row.name in all_indices:
-            cur_pos = all_indices.index(target_row.name)
-            prev_row = df_s.iloc[max(0, cur_pos - 1)]
-        else:
-            prev_row = target_row
 
         wellness_metrics_ref = [
             {"label": "mRSI", "keys": ["rsi-modified", "rsi"], "invert": False},
@@ -1428,12 +1422,15 @@ with testing_tab_wellness:
         for rm in wellness_metrics_ref:
             c_name = next((c for c in cols if any(k in c.lower() for k in rm["keys"])), None)
 
-            if c_name and c_name in target_row and c_name in prev_row:
+            if c_name and c_name in target_row:
                 try:
                     t_val = abs(float(pd.to_numeric(str(target_row.get(c_name, 0.0)).replace(r"[^0-9.-]", ""), errors="coerce")))
-                    s_val = abs(float(pd.to_numeric(str(prev_row.get(c_name, 0.0)).replace(r"[^0-9.-]", ""), errors="coerce")))
+                    all_vals = pd.to_numeric(df_s[c_name].astype(str).str.replace(r"[^0-9.-]", "", regex=True), errors="coerce").dropna().abs()
+                    all_vals = all_vals[all_vals > 0]
 
-                    if s_val > 0 and t_val > 0:
+                    if not all_vals.empty and t_val > 0:
+                        # For inverted metrics (lower is better), season best is the minimum
+                        s_val = all_vals.min() if rm["invert"] else all_vals.max()
                         pct_diff = ((t_val - s_val) / s_val) * 100.0
                         score = (100.0 - pct_diff) if rm["invert"] else (100.0 + pct_diff)
                         score = max(0.0, min(100.0, score))
@@ -1446,28 +1443,48 @@ with testing_tab_wellness:
         return 100
         
     def get_readiness_color(val):
-        if val >= 90: return "#28a745" # Green
-        elif val >= 80: return "#ffc107" # Yellow
-        else: return "#dc3545" # Red
+        """Dark-green to light-green text color grading"""
+        if val is None:
+            return "#1D1D1F"
+        if val >= 95:
+            return "#14532D"  # Deep Forest Green
+        elif val >= 90:
+            return "#15803D"  # Rich Green
+        elif val >= 80:
+            return "#2E7D32"  # Medium Sage Green
+        else:
+            return "#4D7C0F"  # Light Olive/Mint Green
+
+    def get_readiness_badge_style(val):
+        """Returns (status_label, bg_hex, fg_hex) in light-to-dark green scale"""
+        if val >= 95:
+            return "Peak Readiness", "#BBF7D0", "#14532D"
+        elif val >= 90:
+            return "Optimal Readiness", "#DCFCE7", "#15803D"
+        elif val >= 80:
+            return "Moderate Readiness", "#ECFCCB", "#3F6212"
+        else:
+            return "Recovery Focus", "#F7FEE7", "#4D7C0F"
         
     def create_wellness_gauge(score, height=230):
         fig = go.Figure(go.Indicator(
             mode="gauge+number",
             value=score,
-            number={'suffix': "%", 'font': {'size': 30, 'color': '#1D1D1F'}},
+            number={'suffix': "%", 'font': {'size': 30, 'color': '#14532D'}},
             gauge={
-                'axis': {'range': [None, 100], 'tickwidth': 1, 'tickcolor': "darkblue"},
-                'bar': {'color': "#1D1D1F"},
+                'axis': {'range': [0, 100], 'tickwidth': 1, 'tickcolor': "#14532D"},
+                'bar': {'color': "#14532D"},
                 'bgcolor': "white",
                 'borderwidth': 2,
-                'bordercolor': "gray",
+                'bordercolor': "#CBD5E1",
                 'steps': [
-                    {'range': [0, 80], 'color': "rgba(220, 53, 69, 0.6)"},    
-                    {'range': [80, 90], 'color': "rgba(255, 193, 7, 0.6)"},  
-                    {'range': [90, 100], 'color': "rgba(40, 167, 69, 0.6)"}  
+                    {'range': [0, 80], 'color': "#ECFCCB"},    # Lightest Mint-Green
+                    {'range': [80, 90], 'color': "#BBF7D0"},   # Soft Light Green
+                    {'range': [90, 95], 'color': "#4ADE80"},   # Medium Vibrant Green
+                    {'range': [95, 100], 'color': "#15803D"}   # Dark Forest Green
                 ],
                 'threshold': {
-                    'line': {'color': "black", 'width': 4},
+                    'line': {'color': "#052E16", 'width': 4},
                     'thickness': 0.75,
                     'value': 90
                 }
@@ -1573,7 +1590,7 @@ with testing_tab_wellness:
                 st.markdown(full_table_html, unsafe_allow_html=True)
 
             with top_col3:
-                gauge_header = f'<div style="background:#4895DB; color:white; font-weight:900; font-size:14px; text-align:center; padding:6px; border-radius:6px 6px 0 0;">Wellness Score<br><span style="font-size:11px; font-weight:600;">{sel_test_date_str}</span></div>'
+                gauge_header = f'<div style="background:#15803D; color:white; font-weight:900; font-size:14px; text-align:center; padding:6px; border-radius:6px 6px 0 0;">Wellness Score (vs. Season Best)<br><span style="font-size:11px; font-weight:600;">{sel_test_date_str}</span></div>'
                 st.markdown(gauge_header, unsafe_allow_html=True)
                 fig_gauge = create_wellness_gauge(display_score, height=230)
                 st.plotly_chart(
@@ -1740,7 +1757,7 @@ with testing_tab_wellness:
     # --- 2. TEAM CMJ SUMMARY (WITH GOLF WHOOP COLUMNS) -----------------------
     # -------------------------------------------------------------------------
     elif sel_cmj_mode == "Team CMJ Summary":
-        st.markdown("### Team Wellness Score Overview")
+        st.markdown("### Team Wellness Score Overview (vs. Season Best)")
         if cmj_data.empty:
             st.info("No CMJ data available.")
         else:
@@ -1783,13 +1800,6 @@ with testing_tab_wellness:
 
                 target_row = ath_date_match.iloc[-1]
                 cols = ath_sub_cmj.columns
-
-                all_indices = list(ath_sub_cmj.index)
-                if target_row.name in all_indices:
-                    cur_pos = all_indices.index(target_row.name)
-                    prev_row = ath_sub_cmj.iloc[max(0, cur_pos - 1)]
-                else:
-                    prev_row = target_row
                 
                 indiv_scores = {}
                 sub_scores = []
@@ -1798,12 +1808,14 @@ with testing_tab_wellness:
                     c_name = next((c for c in cols if any(k in c.lower() for k in rm["keys"])), None)
                     lbl = rm["label"]
                     
-                    if c_name and c_name in target_row and c_name in prev_row:
+                    if c_name and c_name in target_row:
                         try:
                             t_val = abs(float(pd.to_numeric(str(target_row.get(c_name, 0.0)).replace(r"[^0-9.-]", ""), errors="coerce")))
-                            s_val = abs(float(pd.to_numeric(str(prev_row.get(c_name, 0.0)).replace(r"[^0-9.-]", ""), errors="coerce")))
+                            all_vals = pd.to_numeric(ath_sub_cmj[c_name].astype(str).str.replace(r"[^0-9.-]", "", regex=True), errors="coerce").dropna().abs()
+                            all_vals = all_vals[all_vals > 0]
                             
-                            if s_val > 0 and t_val > 0:
+                            if not all_vals.empty and t_val > 0:
+                                s_val = all_vals.min() if rm["invert"] else all_vals.max()
                                 pct_diff = ((t_val - s_val) / s_val) * 100.0
                                 score = (100.0 - pct_diff) if rm["invert"] else (100.0 + pct_diff)
                                 score = max(0.0, min(100.0, score))
@@ -1822,11 +1834,20 @@ with testing_tab_wellness:
                 def format_pct(val):
                     return f"{int(round(val))}%" if val is not None else "-"
                     
-                def get_pct_color(val):
-                    if val is None: return "#1D1D1F"
-                    if val >= 90: return "#15803D"
-                    if val >= 80: return "#D97706"
-                    return "#B91C1C"
+                def get_pct_cell_style(val):
+                    """Dark-green to light-green cell shading for sub-metrics"""
+                    if val is None:
+                        return "color:#1D1D1F;"
+                    if val >= 95:
+                        return "color:#14532D; background:#DCFCE7;"
+                    if val >= 90:
+                        return "color:#15803D; background:#F0FDF4;"
+                    if val >= 80:
+                        return "color:#3F6212; background:#F7FEE7;"
+                    return "color:#4D7C0F; background:#FAFDF5;"
+
+                status_text, badge_bg, badge_fg = get_readiness_badge_style(readiness_pct)
+                score_cell_bg = "#BBF7D0" if readiness_pct >= 95 else ("#DCFCE7" if readiness_pct >= 90 else ("#ECFCCB" if readiness_pct >= 80 else "#F7FEE7"))
 
                 row_dict = {
                     "Athlete": ath_name,
@@ -1835,21 +1856,16 @@ with testing_tab_wellness:
                     "Readiness %": readiness_pct,
                     "Status_Color": z_color,
                     "mRSI": format_pct(indiv_scores.get("mRSI")),
-                    "mRSI_c": get_pct_color(indiv_scores.get("mRSI")),
+                    "mRSI_s": get_pct_cell_style(indiv_scores.get("mRSI")),
                     "Ecc_RFD": format_pct(indiv_scores.get("ECC_RFD")),
-                    "Ecc_RFD_c": get_pct_color(indiv_scores.get("ECC_RFD")),
+                    "Ecc_RFD_s": get_pct_cell_style(indiv_scores.get("ECC_RFD")),
                     "F0V": format_pct(indiv_scores.get("F0V")),
-                    "F0V_c": get_pct_color(indiv_scores.get("F0V")),
+                    "F0V_s": get_pct_cell_style(indiv_scores.get("F0V")),
                     "Time_Takeoff": format_pct(indiv_scores.get("TTO")),
-                    "TTO_c": get_pct_color(indiv_scores.get("TTO")),
+                    "TTO_s": get_pct_cell_style(indiv_scores.get("TTO")),
                     "P2P1": format_pct(indiv_scores.get("P2P1")),
-                    "P2P1_c": get_pct_color(indiv_scores.get("P2P1"))
+                    "P2P1_s": get_pct_cell_style(indiv_scores.get("P2P1"))
                 }
-
-                r_val = readiness_pct
-                status_text = "Optimal Readiness" if r_val >= 90 else ("Moderate Fatigue" if r_val >= 80 else "High Fatigue Risk")
-                badge_bg = "#DCFCE7" if r_val >= 90 else ("#FEF3C7" if r_val >= 80 else "#FEE2E2")
-                badge_fg = "#15803D" if r_val >= 90 else ("#B45309" if r_val >= 80 else "#B91C1C")
 
                 pos_str_display = pos_str if pd.notna(pos_str) and str(pos_str).strip().lower() not in ["nan", "n/a", "none", ""] else "-"
                 pos_cell = f'<td style="font-weight:600; color:#64748B;">{pos_str_display}</td>' if selected_sport != "Golf" else ""
@@ -1860,20 +1876,19 @@ with testing_tab_wellness:
                     f'<td style="padding:6px;"><img src="{photo_url}" style="width:38px; height:38px; border-radius:50%; object-fit:contain; border:2px solid #FF8200;"></td>'
                     f'<td style="text-align:left !important; font-weight:800; padding-left:15px; font-size:13px; color:#1D1D1F;">{ath_name}</td>'
                     f'{pos_cell}'
-                    f'<td style="font-weight:900; font-size:15px; color:{z_color}; background:#F8FAFC;">{readiness_pct}%</td>'
+                    f'<td style="font-weight:900; font-size:15px; color:{z_color}; background:{score_cell_bg};">{readiness_pct}%</td>'
                     f'<td><span style="background-color:{badge_bg}; color:{badge_fg}; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.75rem; white-space:nowrap;">{status_text}</span></td>'
-                    f'<td style="font-weight:800; color:{row_dict["mRSI_c"]};">{row_dict["mRSI"]}</td>'
-                    f'<td style="font-weight:800; color:{row_dict["Ecc_RFD_c"]};">{row_dict["Ecc_RFD"]}</td>'
-                    f'<td style="font-weight:800; color:{row_dict["F0V_c"]};">{row_dict["F0V"]}</td>'
-                    f'<td style="font-weight:800; color:{row_dict["TTO_c"]};">{row_dict["Time_Takeoff"]}</td>'
-                    f'<td style="font-weight:800; color:{row_dict["P2P1_c"]};">{row_dict["P2P1"]}</td>'
+                    f'<td style="font-weight:800; {row_dict["mRSI_s"]}">{row_dict["mRSI"]}</td>'
+                    f'<td style="font-weight:800; {row_dict["Ecc_RFD_s"]}">{row_dict["Ecc_RFD"]}</td>'
+                    f'<td style="font-weight:800; {row_dict["F0V_s"]}">{row_dict["F0V"]}</td>'
+                    f'<td style="font-weight:800; {row_dict["TTO_s"]}">{row_dict["Time_Takeoff"]}</td>'
+                    f'<td style="font-weight:800; {row_dict["P2P1_s"]}">{row_dict["P2P1"]}</td>'
                 )
 
                 # Inject Golf Whoop columns with color-coded numbers and light blue shading
                 if selected_sport == "Golf":
                     ath_w = whoop_data[whoop_data['Name'] == ath_name] if not whoop_data.empty else pd.DataFrame()
                     if not ath_w.empty:
-                        # Match evaluation date if available, otherwise grab latest
                         w_match = ath_w[ath_w["Date_Str"] == sel_team_cmj_date] if "Date_Str" in ath_w.columns else pd.DataFrame()
                         latest_w = w_match.iloc[-1] if not w_match.empty else ath_w.sort_values("Date").iloc[-1]
                         
@@ -1906,12 +1921,12 @@ with testing_tab_wellness:
                 c_kpi1, c_kpi2, c_kpi3, c_kpi4 = st.columns(4)
                 avg_team_readiness = cmj_team_df["Readiness %"].mean()
                 peak_count = sum(1 for r in team_cmj_rows if r["Readiness %"] >= 90)
-                fatigue_count = sum(1 for r in team_cmj_rows if r["Readiness %"] < 80)
+                recovery_count = sum(1 for r in team_cmj_rows if r["Readiness %"] < 80)
 
                 c_kpi1.metric("Athletes Evaluated", len(team_cmj_rows))
                 c_kpi2.metric("Team Mean Wellness", f"{avg_team_readiness:.1f}%")
                 c_kpi3.metric("Optimal (>=90%)", peak_count)
-                c_kpi4.metric("Fatigued (<80%)", fatigue_count)
+                c_kpi4.metric("Recovery Focus (<80%)", recovery_count)
 
                 whoop_headers = (
                     '<th style="background:#0284C7; color:white;">Recovery Score</th>'
@@ -1928,7 +1943,7 @@ with testing_tab_wellness:
                     '<th style="width:50px; padding:8px;">Photo</th>'
                     '<th style="text-align:left !important; padding-left:15px;">Name</th>'
                     f'{pos_header}'
-                    '<th style="background:#82C6E2; color:#0F172A;">Wellness Score</th>'
+                    '<th style="background:#15803D; color:white;">Wellness Score</th>'
                     '<th>Readiness Status</th>'
                     '<th>RSI-Mod</th>'
                     '<th>Ecc Braking RFD</th>'
@@ -1947,6 +1962,7 @@ with testing_tab_wellness:
                 st.markdown(team_tbl_html, unsafe_allow_html=True)
             else:
                 st.info(f"No Countermovement Jump testing records logged on {sel_team_cmj_date}.")
+                
 # ==========================================
 # SECTION 5D: OVERALL PROFILE
 # ==========================================
